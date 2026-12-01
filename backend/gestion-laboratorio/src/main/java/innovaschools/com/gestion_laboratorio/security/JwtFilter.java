@@ -1,7 +1,12 @@
 package innovaschools.com.gestion_laboratorio.security;
 
 import java.io.IOException;
+import java.util.List;
 
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -20,26 +25,6 @@ public class JwtFilter extends OncePerRequestFilter {
         this.jwtService = jwtService;
     }
 
-
-@Override
-protected boolean shouldNotFilter(HttpServletRequest request) {
-    String ruta = request.getServletPath();
-
-    // El registro de usuarios (POST /api/usuarios) sigue siendo publico
-    boolean usuariosProtegido = ruta.startsWith("/api/usuarios")
-            && !"POST".equals(request.getMethod());
-
-    return !(ruta.startsWith("/api/equipos")
-            || ruta.startsWith("/api/reservas")
-            || ruta.startsWith("/api/prestamos")
-            || ruta.startsWith("/api/incidencias")
-            || ruta.startsWith("/api/mantenimientos")
-            || ruta.startsWith("/api/historial")
-            || ruta.startsWith("/api/catalogos")
-            || usuariosProtegido);
-}
-
-
     @Override
     protected void doFilterInternal(
             HttpServletRequest request,
@@ -49,30 +34,30 @@ protected boolean shouldNotFilter(HttpServletRequest request) {
 
         String autorizacion = request.getHeader("Authorization");
 
-        if (autorizacion == null || !autorizacion.startsWith("Bearer ")) {
-            response.sendError(
-                    HttpServletResponse.SC_UNAUTHORIZED,
-                    "Debe enviar un token JWT"
-            );
-            return;
+        if (autorizacion != null && autorizacion.startsWith("Bearer ")) {
+            String token = autorizacion.substring(7);
+
+            if (jwtService.tokenValido(token)) {
+                String correo = jwtService.obtenerCorreo(token);
+                String rol = jwtService.obtenerRol(token);
+
+                List<SimpleGrantedAuthority> permisos = rol == null
+                        ? List.of()
+                        : List.of(new SimpleGrantedAuthority("ROLE_" + rol));
+
+                UsernamePasswordAuthenticationToken autenticacion =
+                        new UsernamePasswordAuthenticationToken(correo, null, permisos);
+                autenticacion.setDetails(
+                        new WebAuthenticationDetailsSource().buildDetails(request));
+
+                SecurityContextHolder.getContext().setAuthentication(autenticacion);
+
+                request.setAttribute("correoUsuario", correo);
+                request.setAttribute("rolUsuario", rol);
+            }
         }
 
-        String token = autorizacion.substring(7);
-
-        if (!jwtService.tokenValido(token)) {
-            response.sendError(
-                    HttpServletResponse.SC_UNAUTHORIZED,
-                    "Token inválido o vencido"
-            );
-            return;
-        }
-
-        request.setAttribute("correoUsuario",
-                jwtService.obtenerCorreo(token));
-
-        request.setAttribute("rolUsuario",
-                jwtService.obtenerRol(token));
-
+        // Si no hay token o es invalido, Spring Security responde 401 en las rutas protegidas
         filterChain.doFilter(request, response);
     }
 }
